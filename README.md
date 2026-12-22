@@ -2,30 +2,28 @@
 
 <img src="desktop/src/main/resources/icon.png" width="120" alt="云析 YunX-Desktop" />
 
-# 云析桌面版 · YunX-Desktop
+# 云析桌面版 · YunX-Desktop（macOS 移植）
 
-**粘贴分享链接，直接高速下载 —— 云析 YunX 官方 Windows 桌面版**
+**粘贴分享链接，直接高速下载 —— 云析 YunX 的非官方 macOS 移植版**
+
+上游为 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)（官方 Windows 桌面版），本仓库是它在 macOS 上的移植，
+提供 **Intel（x64）** 与 **Apple Silicon（arm64）** 两套安装包。本项目沿用上游代码并以 AGPL-3.0 开源，非云析官方发布。
 
 网盘：夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 光鸭 / 蓝奏云 / 蓝奏云优享版；
 视频：哔哩哔哩 / 小红书 / 抖音 / 微博 / 快手 / AcFun / Pixiv；另支持磁力 / BT 种子 / ed2k 等 P2P 链接。
 Range 分片并发 + 断点续传，B 站高清自动合轨。
 
-[![Release](https://img.shields.io/github/v/release/tidain/YunX-Desktop?style=flat-square\&label=release\&color=4C8BF5)](https://github.com/tidain/YunX-Desktop/releases/latest)
-[![Stars](https://img.shields.io/github/stars/tidain/YunX-Desktop?style=flat-square\&logo=github\&color=4C8BF5)](https://github.com/tidain/YunX-Desktop/stargazers)
+[![Release](https://img.shields.io/github/v/release/wlt743/YunX-Desktop-macOS?style=flat-square\&label=release\&color=4C8BF5)](https://github.com/wlt743/YunX-Desktop-macOS/releases/latest)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square\&logo=windows\&logoColor=white)](#构建)
+[![Platform](https://img.shields.io/badge/platform-macOS%20x64%20%7C%20arm64-000000?style=flat-square\&logo=apple\&logoColor=white)](#下载)
 [![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square\&logo=kotlin\&logoColor=white)](https://kotlinlang.org/)
 [![Compose](https://img.shields.io/badge/Compose%20Multiplatform-Desktop-4285F4?style=flat-square\&logo=jetpackcompose\&logoColor=white)](https://www.jetbrains.com/lp/compose-multiplatform/)
 
-[下载最新版](https://github.com/tidain/YunX-Desktop/releases/latest) · [功能](docs/FEATURES.md) · [使用](docs/USAGE.md) · [浏览器插件](#浏览器插件) · [构建](docs/BUILD.md) · [常见问题](#常见问题) · [与安卓版差异](docs/UPSTREAM-DIFF.md)
+[下载最新版](https://github.com/wlt743/YunX-Desktop-macOS/releases/latest) · [macOS 构建说明](docs/BUILD-MACOS.md) · [功能](docs/FEATURES.md) · [使用](docs/USAGE.md) · [浏览器插件](#浏览器插件) · [常见问题](#常见问题) · [与安卓版差异](docs/UPSTREAM-DIFF.md)
 
 </div>
 
 ***
-
-> **macOS 移植版（非官方）**：本仓库是上游 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop) 的 macOS 适配版，
-> 基于 Compose Desktop，登录页改用 WKWebView（Safari / WebKit 内核），菜单栏图标与登录窗口使用 Swift 辅助进程。
-> 构建方法、适配清单与已知限制见 **[macOS 构建说明](docs/BUILD-MACOS.md)**。本项目同样以 AGPL-3.0 开源。
 
 > **云析永远免费开源。** 如果你是在任何地方「花钱买到」的，说明你被骗了，请立即退款。
 > 任何收费版本均为二次打包的诈骗版本，与本项目无关。
@@ -35,10 +33,31 @@ Range 分片并发 + 断点续传，B 站高清自动合轨。
 
 ## 简介
 
-云析 YunX 的 **官方 Windows 桌面版**：粘贴**网盘分享链接**或**视频作品链接**，即可浏览内容、在线预览并直接高速下载，全程在电脑上完成；
+云析 YunX 的 **macOS 移植版**：粘贴**网盘分享链接**或**视频作品链接**，即可浏览内容、在线预览并直接高速下载，全程在电脑上完成；
 也支持**磁力 / BT 种子 / ed2k** 等 P2P 链接下载。
 网盘与视频平台都支持多账号（主账号 / 备注），登录凭证加密存本机，并可导出加密备份换机恢复。
-提供**免安装便携版**（整个文件夹拷走即用）与**安装版**（开始菜单 / 桌面快捷方式，可卸载）两种分发形式。
+
+macOS 适配要点：
+
+- 登录页使用 **WKWebView（Safari / WebKit 内核）**，由 Swift 辅助进程承载并回传含 HttpOnly 的 Cookie
+- 菜单栏图标走 Swift `NSStatusItem` 辅助进程（显示主窗口 / 退出）
+- 数据库「较为严格」档使用 **macOS 登录钥匙串**；系统代理读 `scutil --proxy`；下载时用 `caffeinate` 阻止休眠
+- 浏览器 Cookie 导入支持 Chrome / Edge / Brave / Vivaldi / Chromium / Opera（钥匙串 Safe Storage 密钥 + AES-CBC）和 Firefox
+- 兼容 **Intel x86_64** 与 **Apple Silicon arm64**
+
+详细适配清单与限制见 **[macOS 构建说明](docs/BUILD-MACOS.md)**。
+
+## 下载
+
+前往 **[Releases](https://github.com/wlt743/YunX-Desktop-macOS/releases/latest)** 下载对应架构的安装包：
+
+| 文件 | 适用 |
+| --- | --- |
+| `YunX-Desktop-<版本>-macos-x64.dmg` / `.zip` | Intel Mac |
+| `YunX-Desktop-<版本>-macos-arm64.dmg` / `.zip` | Apple Silicon（M 系列） |
+
+`.dmg` 为安装镜像（拖入 Applications），`.zip` 解压后直接得到 `YunX-Desktop.app`。
+当前安装包为 ad-hoc 签名、未经 Apple 公证，首次打开需在 Finder 里右键 →「打开」。
 
 ## 截图
 
@@ -144,26 +163,16 @@ Range 分片并发 + 断点续传，B 站高清自动合轨。
 1. 在「网盘」页登录需要使用的网盘账号（推荐内嵌浏览器登录）；视频解析平台的登录在「解析」页对应平台卡片或结果页里完成
 2. 在「解析」页粘贴分享链接或视频链接（可带提取码，支持从剪贴板一键粘贴）
 3. 网盘分享会进入文件浏览页，视频链接会进入结果页（可选清晰度 / 图集 / 预览）
-4. 在「下载」页查看进度，支持暂停 / 继续 / 删除 / 打开；进度同步显示在 Windows 通知中心
+4. 在「下载」页查看进度，支持暂停 / 继续 / 删除 / 打开；macOS 上全部下载完成时会发一条系统通知
 
 设置项、数据目录、托盘操作见 **[使用说明](docs/USAGE.md)**。
 
 ## 构建
 
-要求：Windows 10/11 x64，另需一个 **C++ 编译器**（托盘菜单配色桥接层用；缺它时 `run` / `package` /
-`installer` 会在这一步失败）。JDK、Gradle、Inno Setup 均无需手动安装。
+macOS 构建需要 JDK 21、Xcode 命令行工具（`swiftc`）和 Gradle 8.13。完整说明、运行命令、打包方式与
+已知限制见 **[macOS 构建说明](docs/BUILD-MACOS.md)**。
 
-```powershell
-git clone https://github.com/tidain/YunX-Desktop.git
-cd YunX-Desktop
-
-.\run.ps1 run        # 编译并启动（开发，含 darkmode.dll）
-.\run.ps1 build      # 仅编译 Kotlin（不需要 C++ 编译器）
-.\run.ps1 package    # 免安装便携版 → release\YunX-Desktop\
-.\run.ps1 installer  # 单文件安装程序 → release\YunX-Desktop-setup-*.exe
-```
-
-环境要求、版本号管理与打包产物见 **[构建与打包](docs/BUILD.md)**。
+上游 Windows 版的构建脚本（`run.ps1` / `docs/BUILD.md`）仍保留在仓库中，供参考。
 
 ## 常见问题
 

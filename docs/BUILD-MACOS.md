@@ -1,13 +1,14 @@
 # macOS 构建与运行（非官方移植）
 
 本仓库是 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)（Windows 桌面版）的
-**非官方 macOS 移植**，沿用上游 AGPL-3.0 协议。当前在 Intel Mac（macOS 15.8.3 / x86_64）上验证。
+**非官方 macOS 移植**，沿用上游 AGPL-3.0 协议。支持 **Intel（x86_64）** 与 **Apple Silicon（arm64）**。
+Intel 版在 macOS 15.8.3 / x86_64 上实测；arm64 版通过 GitHub Actions 的 `macos-15`（Apple Silicon）runner 构建。
 
 ## 环境要求
 
 | 依赖 | 说明 |
 | --- | --- |
-| macOS | 15.x（Intel x86_64 已验证） |
+| macOS | 15.x（Intel x86_64 已验证；Apple Silicon 由 CI 构建） |
 | JDK 21 | `jvmToolchain(21)`；`/usr/libexec/java_home -v 21` 可选到 |
 | Xcode 命令行工具 | `swiftc` 用于编译菜单栏 helper 与 WKWebView 登录窗口 helper |
 | Gradle 8.13 | 仓库只有 `gradle/wrapper/gradle-wrapper.jar`，没有 `gradlew` 脚本；可装 Gradle 8.13 或直接跑 wrapper 主类 |
@@ -34,6 +35,43 @@ java -Dorg.gradle.appname=gradlew \
 > `services.gradle.org` 直连超时时，可以从镜像下载 `gradle-8.13-bin.zip` 解压后使用。
 
 数据目录默认 `~/.yunx-desktop`，可用环境变量 `YUNX_DESKTOP_DATA_DIR=/path` 覆盖。
+
+## 打包（DMG / ZIP）
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+# 只生成 .app（不做 DMG，不依赖 hdiutil）
+gradle -p . :desktop:createDistributable --no-daemon
+
+APP=desktop/build/compose/binaries/main/app/YunX-Desktop.app
+codesign --force --deep --sign - "$APP"          # 未配置 Developer ID 时 ad-hoc 签名
+
+VERSION=$(head -n1 version.txt | tr -d '[:space:]')
+ARCH=$(uname -m | sed 's/x86_64/x64/')
+mkdir -p release-assets
+
+STAGE=$(mktemp -d)
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "YunX-Desktop" -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ \
+  "release-assets/YunX-Desktop-${VERSION}-macos-${ARCH}.dmg"
+rm -rf "$STAGE"
+
+ditto -c -k --sequesterRsrc --keepParent "$APP" \
+  "release-assets/YunX-Desktop-${VERSION}-macos-${ARCH}.zip"
+```
+
+`packageDmg` 在沙箱/受限环境里可能因 `hdiutil` 无法创建镜像而失败，一般环境直接用上面的脚本即可。
+GitHub Actions 工作流 `.github/workflows/macos-release.yml` 会在 `macos-15-intel` 与 `macos-15`（arm64）
+两个 runner 上分别构建并创建 Release（`workflow_dispatch` 传 tag，或推送 `v*-macos*` tag）。
+
+### Apple Silicon 说明
+
+- 依赖按宿主机自动切换：JavaFX `mac-aarch64`、JCEF `macosx-arm64`、Skiko `macos-awt-runtime-macos-arm64`
+- SQLite（官方 `sqlite-jdbc` 3.47.1.0）与 JNA 自带 arm64 原生库
+- Swift 辅助程序在 runner 上本地编译，天然是 arm64
+- 打包出的 `.app` 内嵌 arm64 JRE（jlink 生成）
+- 本地未签名/仅 ad-hoc 签名的 arm64 包在 Apple Silicon 上可直接运行，但首次打开需右键 →「打开」绕开 Gatekeeper 隔离
 
 ## macOS 适配点
 
@@ -69,7 +107,7 @@ java -Dorg.gradle.appname=gradlew \
 
 - ffplay 窗口无法像 Windows 那样嵌入应用窗口，预览以独立窗口播放
 - 系统通知没有 Windows 的进度条/实时速度原地刷新（只在全部完成时通知）
-- 没有 `.app` / `.dmg` 打包配置，目前是开发运行方式
+- 安装包为 ad-hoc 签名、未公证；上架/免提示分发需要 Apple Developer ID 签名与公证
 - 下载完成后关机会调用 AppleScript 的 System Events，首次需要「自动化」授权
 - 浏览器 Cookie 导入不覆盖 Safari
 - 剪贴板分享链接弹窗使用 AWT POPUP 窗口，macOS 上未做完整回归

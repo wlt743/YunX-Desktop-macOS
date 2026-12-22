@@ -1,0 +1,124 @@
+name: macOS Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v1.3.4-macos.1"
+        required: true
+        type: string
+  push:
+    tags:
+      - "v*-macos*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build app image
+        run: gradle -p . :desktop:createDistributable --no-daemon --console=plain
+
+      - name: Sign (ad-hoc) and package DMG + ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(head -n1 version.txt | tr -d '[:space:]')
+          ARCH="${{ matrix.arch }}"
+          APP="desktop/build/compose/binaries/main/app/YunX-Desktop.app"
+          BASE="YunX-Desktop-${VERSION}-macos-${ARCH}"
+          mkdir -p dist
+
+          # 未配置 Developer ID 时做 ad-hoc 签名，确保 Apple Silicon 上可以运行
+          codesign --force --deep --sign - "$APP"
+
+          STAGE="$(mktemp -d)"
+          cp -R "$APP" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "YunX-Desktop" -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ \
+            "dist/${BASE}.dmg"
+          rm -rf "$STAGE"
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/${BASE}.zip"
+
+          cd dist
+          shasum -a 256 "${BASE}.dmg" "${BASE}.zip" > "SHA256SUMS-${ARCH}.txt"
+          ls -lh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YunX-Desktop-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: YunX-Desktop-macos-*
+          path: dist
+          merge-multiple: true
+
+      - name: List files
+        run: ls -lh dist
+
+      - name: Create / update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "云析 YunX-Desktop macOS ${{ steps.tag.outputs.tag }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          body: |
+            云析 YunX-Desktop 的 macOS 移植版（非官方，AGPL-3.0）。
+
+            - Intel Mac（x86_64）：`YunX-Desktop-<版本>-macos-x64.dmg` / `.zip`
+            - Apple Silicon（M 系列 arm64）：`YunX-Desktop-<版本>-macos-arm64.dmg` / `.zip`
+            - `.dmg` 打开后把 `YunX-Desktop.app` 拖进 Applications；`.zip` 解压即用
+            - 安装包为 ad-hoc 签名、未经 Apple 公证，首次打开请在 Finder 里右键 →「打开」
+
+            构建说明与已知限制见仓库内 `docs/BUILD-MACOS.md`。
+          files: |
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS-*.txt

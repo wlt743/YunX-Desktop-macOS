@@ -1,5 +1,17 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
+// ---- 宿主平台探测（Intel mac / Apple Silicon mac / Windows）----
+val isMacHost = System.getProperty("os.name").lowercase().contains("mac")
+val isArm64Host = System.getProperty("os.arch").lowercase().let { it.contains("aarch64") || it.contains("arm64") }
+val javafxClassifier = when {
+    isMacHost -> if (isArm64Host) "mac-aarch64" else "mac"
+    else -> "win"
+}
+val jcefNativesClassifier = when {
+    isMacHost -> if (isArm64Host) "macosx-arm64" else "macosx-amd64"
+    else -> "windows-amd64"
+}
+
 plugins {
     kotlin("jvm")
     id("org.jetbrains.compose")
@@ -37,10 +49,10 @@ dependencies {
     // JavaFX MediaView 播放器（M6）：JFXPanel 经 SwingPanel 嵌入 Compose。
     // 版本跟随 jvmToolchain(21)；发布目标只有 Windows，直接用 :win classifier（jar 内含原生库，
     // 首次运行由 JavaFX 自动解到用户目录缓存，jpackage 无需额外处理）
-    implementation("org.openjfx:javafx-base:17.0.13:mac")
-    implementation("org.openjfx:javafx-graphics:17.0.13:mac")
-    implementation("org.openjfx:javafx-media:17.0.13:mac")
-    implementation("org.openjfx:javafx-swing:17.0.13:mac")
+    implementation("org.openjfx:javafx-base:17.0.13:$javafxClassifier")
+    implementation("org.openjfx:javafx-graphics:17.0.13:$javafxClassifier")
+    implementation("org.openjfx:javafx-media:17.0.13:$javafxClassifier")
+    implementation("org.openjfx:javafx-swing:17.0.13:$javafxClassifier")
 
     // GFM Markdown 渲染（README / 更新说明）。注意：必须停留在 0.33.x ——
     // 0.34.0 起改用 Compose 1.8+ 的 BasicText 签名（含 TextAutoSize），与项目锁定的
@@ -71,7 +83,7 @@ dependencies {
     //   发布包不随带这个 120MB 的 jar，改由打包脚本用 JcefNativesPacker 重打成
     //   app\jcef-natives.tar.gz（裁剪语言包），首次使用时由 JcefNativesInstaller 解开。
     //   见 portable-package.ps1 [2c/5] 与 ui/jcef/JcefNativesInstaller.kt。
-    implementation("me.friwi:jcef-natives-macosx-amd64:jcef-1770317+cef-132.3.1+g144febe+chromium-132.0.6834.83")
+    implementation("me.friwi:jcef-natives-$jcefNativesClassifier:jcef-1770317+cef-132.3.1+g144febe+chromium-132.0.6834.83")
 
     // tar.gz 读写：CEF 原生库发布包（打包期重打成 gzip，运行期自解包）
     // jcefmaven 已传递引入 commons-compress，这里显式声明版本以保证稳定
@@ -133,7 +145,6 @@ kotlin.sourceSets["main"].kotlin.srcDir(generateAppVersion)
 // 因此发布包目录里不再出现这个原生 exe。（文件不存在时 from() 会静默跳过）
 // ---- macOS 菜单栏图标辅助程序（Swift）----
 // AWT TrayIcon 在 macOS 会创建盖住主窗口的伴生窗口，导致界面点不动；改用独立 Swift 进程画菜单栏图标。
-val isMacHost = System.getProperty("os.name").lowercase().contains("mac")
 val macTraySrc = file("native/mac/TrayHelper.swift")
 val macTrayOut = layout.buildDirectory.file("native/yunx-tray-helper").get().asFile
 val compileMacTray by tasks.registering(Exec::class) {
@@ -343,15 +354,22 @@ compose.desktop {
             )
         }
         nativeDistributions {
-            targetFormats(TargetFormat.Exe)
+            if (isMacHost) targetFormats(TargetFormat.Dmg) else targetFormats(TargetFormat.Exe)
             // sqlite-jdbc 通过反射加载 java.sql.Driver，jlink 自动检测不到，必须显式声明；
             // jdk.httpserver 是视频预览的本地回环代理（com.sun.net.httpserver），
             // jdk.unsupported.desktop 是 JavaFX 与 Swing 互操作（JFXPanel 里的 jdk.swing.interop）——
             // 两者 jdeps 都探测不到，漏了它们安装包里的预览会一律失败（无法预览 / 播放器初始化失败）
             modules("java.sql", "java.naming", "jdk.httpserver", "jdk.unsupported.desktop")
             // 每用户安装（%LOCALAPPDATA%\Programs），无需管理员权限
-            windows {
-                perUserInstall = true
+            if (!isMacHost) {
+                windows {
+                    perUserInstall = true
+                }
+            } else {
+                macOS {
+                    bundleID = "com.yunx.desktop"
+                    dockName = "云析"
+                }
             }
             packageName = "YunX-Desktop"
             packageVersion = appVersion
