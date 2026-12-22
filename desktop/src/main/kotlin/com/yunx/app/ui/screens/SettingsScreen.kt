@@ -320,7 +320,13 @@ fun SettingsScreen(
         SettingsItem(
             icon = Icons.Outlined.Notifications,
             title = "通知中心下载进度",
-            description = if (showSpeed) "Windows 通知中心进度条 + 下载速度" else "Windows 通知中心仅显示进度条（隐藏速度）",
+            description = if (System.getProperty("os.name", "").lowercase().contains("mac")) {
+                "下载全部完成时发送系统通知（macOS 不支持进度条）"
+            } else if (showSpeed) {
+                "Windows 通知中心进度条 + 下载速度"
+            } else {
+                "Windows 通知中心仅显示进度条（隐藏速度）"
+            },
             onClick = {
                 showSpeed = !showSpeed
                 settingsRepo.notificationShowSpeed = showSpeed
@@ -1400,7 +1406,7 @@ fun SettingsScreen(
                     }
                     Text(
                         text = "代理用于加速 GitHub 等海外资源；不使用代理时所有请求直连。" +
-                            "系统代理取自 Windows 系统设置，仅在启动或切换设置时读取一次。" +
+                            "系统代理取自系统设置（Windows 注册表 / macOS scutil），仅在启动或切换设置时读取一次。" +
                             "（暂不支持 PAC 脚本与绕过列表）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -115,6 +115,7 @@ object DbKeyStore {
         val body = wrapped.removePrefix(PREFIX)
         val actual = when {
             body.startsWith("mk:v1:") -> DbEncryptionLevel.NORMAL
+            body.startsWith("keychain:v1:") -> DbEncryptionLevel.STRICT
             body.startsWith("dpapi:v1:") -> DbEncryptionLevel.STRICT
             else -> throw IllegalStateException("未知的密钥封装格式")
         }
@@ -124,6 +125,7 @@ object DbKeyStore {
         }
         return when (actual) {
             DbEncryptionLevel.NORMAL -> unwrapMachineKey(body.removePrefix("mk:v1:"))
+            DbEncryptionLevel.STRICT -> if (body.startsWith("keychain:v1:")) unwrapKeychain() else unwrapDpapi(body.removePrefix("dpapi:v1:"))
             else -> unwrapDpapi(body.removePrefix("dpapi:v1:"))
         }.also {
             require(it.size == 32) { "invalid credential key length" }
@@ -137,7 +139,7 @@ object DbKeyStore {
         val content = when (level) {
             DbEncryptionLevel.LOOSE -> key
             DbEncryptionLevel.NORMAL -> wrapMachineKey(key).toByteArray(Charsets.UTF_8)
-            DbEncryptionLevel.STRICT -> wrapDpapi(key).toByteArray(Charsets.UTF_8)
+            DbEncryptionLevel.STRICT -> (if (isMac()) wrapKeychain(key) else wrapDpapi(key)).toByteArray(Charsets.UTF_8)
             DbEncryptionLevel.STRICTEST -> throw IllegalStateException("严格档需要 SQLCipher 支持，暂未实现")
         }
         file.parentFile?.mkdirs()
@@ -218,11 +220,47 @@ object DbKeyStore {
     }
 
     /** Windows MachineGuid（HKLM\SOFTWARE\Microsoft\Cryptography），普通用户可读 */
-    private fun machineGuid(): String? = runCatching {
-        Advapi32Util.registryGetStringValue(
-            WinReg.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid"
-        ).takeIf { it.isNotBlank() }
-    }.getOrNull()
+    private fun machineGuid(): String? {
+        if (isMac()) return runCatching {
+            val p = ProcessBuilder("ioreg", "-rd1", "-c", "IOPlatformExpertDevice").start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            Regex("\"IOPlatformUUID\"\\s*=\\s*\"([^\"]+)\"").find(out)?.groupValues?.get(1)
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        return runCatching {
+            Advapi32Util.registryGetStringValue(
+                WinReg.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid"
+            ).takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    // ---------- macOS 严格档：登录钥匙串 ----------
+
+    private const val KEYCHAIN_SERVICE = "YunX-Desktop"
+    private const val KEYCHAIN_ACCOUNT = "credential-key"
+
+    /** macOS 严格档：主密钥存登录钥匙串（login keychain），文件里只留标记 */
+    private fun wrapKeychain(key: ByteArray): String {
+        val b64 = Base64.getEncoder().encodeToString(key)
+        val p = ProcessBuilder(
+            "security", "add-generic-password", "-U",
+            "-a", KEYCHAIN_ACCOUNT, "-s", KEYCHAIN_SERVICE, "-w", b64
+        ).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        require(p.waitFor() == 0) { "macOS 钥匙串写入失败: ${out.trim()}" }
+        return "$PREFIX" + "keychain:v1:$KEYCHAIN_SERVICE"
+    }
+
+    private fun unwrapKeychain(): ByteArray {
+        val p = ProcessBuilder(
+            "security", "find-generic-password", "-w",
+            "-a", KEYCHAIN_ACCOUNT, "-s", KEYCHAIN_SERVICE
+        ).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        require(p.waitFor() == 0) { "macOS 钥匙串读取失败: $out" }
+        return Base64.getDecoder().decode(out)
+    }
 
     /** 较为严格档：Windows DPAPI（CryptProtectData，绑定当前登录用户） */
     private fun wrapDpapi(key: ByteArray): String {
@@ -239,4 +277,7 @@ object DbKeyStore {
 
     private fun isWindows(): Boolean =
         System.getProperty("os.name").orEmpty().lowercase().contains("win")
+
+    private fun isMac(): Boolean =
+        System.getProperty("os.name").orEmpty().lowercase().contains("mac")
 }

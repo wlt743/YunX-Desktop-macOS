@@ -41,6 +41,9 @@ object PositionPicker {
         colorRgb: Int,
         reduceMotion: Boolean
     ): Position? {
+        if (System.getProperty("os.name", "").lowercase().contains("mac")) {
+            return MacPositionPicker.pick(boxWidth, boxHeight, initialX, initialY, colorRgb)
+        }
         val resolved = resolveExe()
         if (resolved == null) {
             Log.w(TAG, "未找到 $EXE_NAME，无法设置主窗口位置（jar 内 yunx/$EXE_NAME 资源缺失，且开发态 build\\ 下也没有）")

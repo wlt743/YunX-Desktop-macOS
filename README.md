@@ -23,6 +23,10 @@ Range 分片并发 + 断点续传，B 站高清自动合轨。
 
 ***
 
+> **macOS 移植版（非官方）**：本仓库是上游 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop) 的 macOS 适配版，
+> 基于 Compose Desktop，登录页改用 WKWebView（Safari / WebKit 内核），菜单栏图标与登录窗口使用 Swift 辅助进程。
+> 构建方法、适配清单与已知限制见 **[macOS 构建说明](docs/BUILD-MACOS.md)**。本项目同样以 AGPL-3.0 开源。
+
 > **云析永远免费开源。** 如果你是在任何地方「花钱买到」的，说明你被骗了，请立即退款。
 > 任何收费版本均为二次打包的诈骗版本，与本项目无关。
 

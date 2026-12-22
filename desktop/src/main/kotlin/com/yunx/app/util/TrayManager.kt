@@ -1,5 +1,7 @@
 package com.yunx.app.util
 
+import com.yunx.app.AppContext
+import java.awt.EventQueue
 import java.awt.Image
 import java.awt.PopupMenu
 import java.awt.SystemTray
@@ -7,6 +9,7 @@ import java.awt.TrayIcon
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
+import java.io.File
 import javax.imageio.ImageIO
 
 /**
@@ -17,11 +20,14 @@ import javax.imageio.ImageIO
  */
 object TrayManager {
 
+    private const val TAG = "YunX-Tray"
+
     private var trayIcon: TrayIcon? = null
+    private var macTrayProc: Process? = null
 
     /** 是否已安装托盘图标 */
     val isInstalled: Boolean
-        get() = trayIcon != null
+        get() = trayIcon != null || macTrayProc?.isAlive == true
 
     /**
      * 安装托盘图标。
@@ -58,6 +64,61 @@ object TrayManager {
             trayIcon = icon
         }
     }
+
+    /**
+     * macOS 菜单栏图标：走独立 Swift 辅助进程（[yunx-tray-helper]），
+     * 绝不能用 AWT TrayIcon —— 它在 macOS 会创建 500x500 的伴生窗口盖在主窗口上，导致整个界面点不动。
+     *
+     * 辅助进程的菜单项点击后向 stdout 打印 show / quit，这里读取并回调。
+     */
+    fun installMac(image: BufferedImage, onShow: () -> Unit, onQuit: () -> Unit) {
+        if (macTrayProc?.isAlive == true) return
+        val helper = extractMacTrayHelper() ?: run {
+            Log.w(TAG, "macOS 托盘辅助程序缺失（yunx/yunx-tray-helper 资源未打包），跳过菜单栏图标")
+            return
+        }
+        val iconFile = File(AppContext.cacheDir, "tray-icon.png")
+        runCatching {
+            iconFile.parentFile?.mkdirs()
+            ImageIO.write(image, "png", iconFile)
+        }.onFailure { Log.w(TAG, "写托盘图标失败: ${it.message}") }
+        runCatching {
+            val p = ProcessBuilder(helper.absolutePath, iconFile.absolutePath)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            macTrayProc = p
+            Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        when (line.trim()) {
+                            "show" -> EventQueue.invokeLater { onShow() }
+                            "quit" -> EventQueue.invokeLater { onQuit() }
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                name = "yunx-mac-tray-reader"
+            }.start()
+            Runtime.getRuntime().addShutdownHook(Thread { runCatching { p.destroy() } })
+            Log.i(TAG, "macOS 菜单栏图标已启动")
+        }.onFailure { Log.w(TAG, "启动 macOS 托盘辅助进程失败: ${it.message}") }
+    }
+
+    /** 从 jar 资源释放 Swift 辅助程序到缓存目录（原子替换，可执行位） */
+    private fun extractMacTrayHelper(): File? = runCatching {
+        val out = File(AppContext.cacheDir, "tools/yunx-tray-helper")
+        out.parentFile?.mkdirs()
+        val tmp = File(out.parentFile, "yunx-tray-helper.tmp")
+        val stream = javaClass.classLoader.getResourceAsStream("yunx/yunx-tray-helper") ?: return null
+        stream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        tmp.setExecutable(true)
+        if (!tmp.renameTo(out)) {
+            out.delete()
+            tmp.renameTo(out)
+        }
+        out.takeIf { it.isFile && it.canExecute() } ?: out.also { it.setExecutable(true) }
+    }.getOrNull()
 
     /** 移除托盘图标 */
     fun uninstall() {

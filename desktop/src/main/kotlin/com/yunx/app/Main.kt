@@ -276,30 +276,51 @@ fun main(args: Array<String>) {
             }
             // 系统托盘：JNA 调 Win32 TrackPopupMenu（原生菜单，中文正常，暗色跟随系统）
             androidx.compose.runtime.LaunchedEffect(Unit) {
-                TrayManager.loadTrayIcon()?.let { icon ->
-                    TrayManager.install(
-                        image = icon,
-                        onLeftClick = { DesktopActions.bringWindowToFront(mainWindow) },
-                        onRightClick = { x, y ->
-                            val cmd = Win32PopupMenu.show(
-                                items = listOf(
-                                    "显示主窗口" to 1,
-                                    "-" to 0,
-                                    "退出" to 2
-                                ),
-                                x = x, y = y
+                if (osName.contains("mac")) {
+                    // macOS 点 Dock 图标时把主窗口拉回来（配合「关闭时隐藏到托盘」语义）
+                    runCatching {
+                        if (java.awt.Desktop.isDesktopSupported()) {
+                            java.awt.Desktop.getDesktop().addAppEventListener(
+                                java.awt.desktop.AppReopenedListener {
+                                    DesktopActions.bringWindowToFront(mainWindow)
+                                }
                             )
-                            when (cmd) {
-                                1 -> DesktopActions.bringWindowToFront(mainWindow)
-                                2 -> {
-                                    saveWindowPosition(mainWindow)
-                                    val w = mainWindow
-                                    if (w != null) WindowFx.fadeOutThen(w) { exitApplication() }
-                                    else exitApplication()
+                        }
+                    }
+                }
+                if (System.getenv("YUNX_NO_TRAY") != "1") TrayManager.loadTrayIcon()?.let { icon ->
+                    val quit: () -> Unit = {
+                        saveWindowPosition(mainWindow)
+                        val w = mainWindow
+                        if (w != null) WindowFx.fadeOutThen(w) { exitApplication() }
+                        else exitApplication()
+                    }
+                    if (osName.contains("mac")) {
+                        TrayManager.installMac(
+                            image = icon,
+                            onShow = { DesktopActions.bringWindowToFront(mainWindow) },
+                            onQuit = quit
+                        )
+                    } else {
+                        TrayManager.install(
+                            image = icon,
+                            onLeftClick = { DesktopActions.bringWindowToFront(mainWindow) },
+                            onRightClick = { x, y ->
+                                val cmd = Win32PopupMenu.show(
+                                    items = listOf(
+                                        "显示主窗口" to 1,
+                                        "-" to 0,
+                                        "退出" to 2
+                                    ),
+                                    x = x, y = y
+                                )
+                                when (cmd) {
+                                    1 -> DesktopActions.bringWindowToFront(mainWindow)
+                                    2 -> quit()
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
             ComposeEmptyActivityTheme {

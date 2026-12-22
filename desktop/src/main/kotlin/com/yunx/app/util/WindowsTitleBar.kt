@@ -148,11 +148,20 @@ object WindowsTitleBar {
      * 的 AppsUseLightTheme 值判断：0=深色，1=浅色，未配置时默认浅色。
      */
     fun systemIsDarkMode(): Boolean {
-        if (!isWindows) return false
-        return runCatching {
+        if (isWindows) return runCatching {
             val key = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
             val value = Advapi32Util.registryGetIntValue(WinReg.HKEY_CURRENT_USER, key, "AppsUseLightTheme")
             value == 0
         }.getOrDefault(false)
+        if (System.getProperty("os.name", "").lowercase().contains("mac")) {
+            return runCatching {
+                val p = ProcessBuilder("defaults", "read", "-g", "AppleInterfaceStyle")
+                    .redirectErrorStream(true).start()
+                val out = p.inputStream.bufferedReader().readText().trim()
+                p.waitFor()
+                out.equals("Dark", ignoreCase = true)
+            }.getOrDefault(false)
+        }
+        return false
     }
 }

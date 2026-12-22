@@ -22,6 +22,12 @@ object WindowsKeepAwake {
     private const val ES_CONTINUOUS = 0x80000000.toInt()
     private const val ES_SYSTEM_REQUIRED = 0x00000001
 
+    private val isMac: Boolean
+        get() = System.getProperty("os.name", "").lowercase().contains("mac")
+
+    /** macOS：caffeinate -i -w <本进程 pid>，本进程存活期间阻止空闲休眠 */
+    private var caffeinate: Process? = null
+
     /** 所有 SetThreadExecutionState 调用固定在此线程（状态线程本地，跨线程会失调） */
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "yunx-keep-awake") }
     private val refs = AtomicInteger(0)
@@ -29,7 +35,17 @@ object WindowsKeepAwake {
     fun acquire() {
         if (refs.getAndIncrement() == 0) {
             executor.execute {
-                runCatching { Kernel32.INSTANCE.SetThreadExecutionState(ES_CONTINUOUS or ES_SYSTEM_REQUIRED) }
+                if (isMac) {
+                    runCatching {
+                        if (caffeinate?.isAlive != true) {
+                            caffeinate = ProcessBuilder(
+                                "caffeinate", "-i", "-w", ProcessHandle.current().pid().toString()
+                            ).start()
+                        }
+                    }
+                } else {
+                    runCatching { Kernel32.INSTANCE.SetThreadExecutionState(ES_CONTINUOUS or ES_SYSTEM_REQUIRED) }
+                }
             }
         }
     }
@@ -38,7 +54,12 @@ object WindowsKeepAwake {
         if (refs.decrementAndGet() <= 0) {
             refs.set(0)
             executor.execute {
-                runCatching { Kernel32.INSTANCE.SetThreadExecutionState(ES_CONTINUOUS) }
+                if (isMac) {
+                    runCatching { caffeinate?.destroy() }
+                    caffeinate = null
+                } else {
+                    runCatching { Kernel32.INSTANCE.SetThreadExecutionState(ES_CONTINUOUS) }
+                }
             }
         }
     }

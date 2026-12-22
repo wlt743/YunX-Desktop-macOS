@@ -45,11 +45,15 @@ object SystemProxy {
     private val isWindows: Boolean
         get() = System.getProperty("os.name", "").lowercase().contains("win")
 
+    private val isMac: Boolean
+        get() = System.getProperty("os.name", "").lowercase().contains("mac")
+
     /**
      * 读取本机系统代理并解析。返回 [Inspect.Proxy] 表示可用，其余一律按直连处理。
      * 调用方据此装配全局代理；本函数只读一次注册表。
      */
     fun inspect(): Inspect {
+        if (isMac) return inspectMac()
         if (!isWindows) {
             Log.i(TAG, "非 Windows 平台，不支持系统代理，按直连处理")
             return Inspect.Unavailable
@@ -59,6 +63,45 @@ object SystemProxy {
         val pac = readString("AutoConfigURL")
         val override = readString("ProxyOverride")
         return parse(enable, server, pac, override)
+    }
+
+    /**
+     * macOS：读 `scutil --proxy` 的系统代理设置。
+     * 输出形如 `<dictionary> { HTTPEnable : 1  HTTPProxy : 127.0.0.1  HTTPPort : 7890 ... }`。
+     * HTTP → HTTPS → SOCKS 依次取第一个启用的；PAC 启用时明确按直连并记日志。
+     */
+    private fun inspectMac(): Inspect {
+        val text = runCatching {
+            val p = ProcessBuilder("scutil", "--proxy").redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            out
+        }.getOrNull()
+        if (text.isNullOrBlank()) {
+            Log.i(TAG, "读取 macOS 系统代理失败，按直连处理")
+            return Inspect.Unavailable
+        }
+        val map = HashMap<String, String>()
+        Regex("""^\s*([A-Za-z0-9]+)\s*:\s*(.+?)\s*$""").findAll(text).forEach {
+            map[it.groupValues[1]] = it.groupValues[2]
+        }
+        if (map["ProxyAutoConfigEnable"] == "1") {
+            Log.w(TAG, "检测到 PAC 自动配置脚本（${map["ProxyAutoConfigURLString"] ?: "未知地址"}），按直连处理")
+            return Inspect.PacUnsupported
+        }
+        for ((enableKey, hostKey, portKey, defaultPort) in listOf(
+            listOf("HTTPEnable", "HTTPProxy", "HTTPPort", "80"),
+            listOf("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "443"),
+            listOf("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "1080")
+        )) {
+            if (map[enableKey] != "1") continue
+            val host = map[hostKey]?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val port = (map[portKey]?.trim()?.toIntOrNull() ?: defaultPort.toInt()).coerceIn(1, 65535)
+            Log.i(TAG, "macOS 系统代理已启用：$host:$port（$enableKey=1）")
+            return Inspect.Proxy(host, port)
+        }
+        Log.i(TAG, "macOS 系统代理未启用，按直连处理")
+        return Inspect.Direct
     }
 
     /**

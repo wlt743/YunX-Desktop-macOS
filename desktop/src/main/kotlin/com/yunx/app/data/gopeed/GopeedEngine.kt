@@ -63,7 +63,8 @@ object GopeedEngine {
 
     private const val TAG = "GopeedEngine"
     private const val DIR_NAME = "gopeed"
-    private const val EXE_NAME = "gopeed.exe"
+    private val EXE_NAME: String
+        get() = if (System.getProperty("os.name", "").lowercase().contains("win")) "gopeed.exe" else "gopeed"
     private const val BIN_DIR_NAME = "bin"
 
     /** 引擎 HTTP 协议的默认 UA（与 gopeed 自带默认一致）：任务未自带 UA 时使用，避免空 UA 被 CDN 限速 */
@@ -178,6 +179,8 @@ object GopeedEngine {
         } else {
             archive.copyTo(target, overwrite = true)
         }
+        // macOS / Linux 的可执行位（zip 解包 / 拷贝不会带过来）
+        runCatching { target.setExecutable(true) }
         lastError = null
         _state.value = State.INSTALLED
         Log.i(TAG, "内核已导入：${target.absolutePath}（${kernelSize()} 字节）")

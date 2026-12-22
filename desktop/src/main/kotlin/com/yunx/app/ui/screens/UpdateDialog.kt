@@ -34,6 +34,7 @@ import com.yunx.app.data.update.UpdateChecker
 import com.yunx.app.ui.components.FadeAlertDialog
 import com.yunx.app.ui.components.GitHubMarkdownImageTransformer
 import com.yunx.app.ui.theme.compactMarkdownTypography
+import com.yunx.app.util.DesktopActions
 
 /**
  * 发现新版本弹窗：标题 + 当前/最新版本 + 更新说明（Markdown 渲染、可滚动限高）+ 下载更新 / 稍后 / 不再提示该版本。
@@ -61,6 +62,9 @@ fun UpdateDialog(
 ) {
     val exeAsset = release.assets.firstOrNull { it.name.endsWith(".exe", true) }
     val zipAsset = release.assets.firstOrNull { it.name.endsWith(".zip", true) }
+    val isMac = remember { System.getProperty("os.name", "").lowercase().contains("mac") }
+    // macOS 没有官方安装包，更新弹窗只做提示：不强制、不下载 Windows 安装包
+    val enforce = mandatory && !isMac
     // 说明里的图片复用 README 的自研加载器（无 Coil，走 GitHubMirror 统一镜像加速）
     GitHubMarkdownImageTransformer.mirrorPrefix = GitHubMirror.activePrefix()
     // 紧凑字号：与 README 共用同一份排版（见 ui/theme/Type.kt）
@@ -69,7 +73,7 @@ fun UpdateDialog(
     FadeAlertDialog(
         visible = true,
         // 强制更新时点遮罩 / 返回都不能关（必须下载更新后才能继续使用）
-        onDismissRequest = { if (!mandatory) onLater() },
+        onDismissRequest = { if (!enforce) onLater() },
         icon = {
             Surface(
                 modifier = Modifier.size(48.dp),
@@ -131,7 +135,7 @@ fun UpdateDialog(
         },
         text = {
             Column {
-                if (mandatory) {
+                if (enforce) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.errorContainer
@@ -169,6 +173,30 @@ fun UpdateDialog(
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 // 下载入口（安装版 / 便携版，各自可选镜像站）
+                if (isMac) {
+                    Button(
+                        onClick = {
+                            DesktopActions.openUrl(
+                                "https://github.com/tidain/YunX-Desktop/releases/tag/${release.tagName}"
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("前往 Release 页面")
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "当前平台暂无 macOS 安装包。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!isMac) {
                 if (exeAsset != null) {
                     Button(
                         onClick = { onDownloadAsset(exeAsset.downloadUrl, exeAsset.name) },
@@ -233,10 +261,11 @@ fun UpdateDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                }
             }
         },
         confirmButton = {
-            if (mandatory) {
+            if (enforce) {
                 // 强制更新：没有「稍后」，只提示必须下载
                 Text(
                     text = "必须更新后才能继续使用",
@@ -249,7 +278,7 @@ fun UpdateDialog(
                 }
             }
         },
-        dismissButton = if (mandatory) {
+        dismissButton = if (enforce) {
             null
         } else {
             {

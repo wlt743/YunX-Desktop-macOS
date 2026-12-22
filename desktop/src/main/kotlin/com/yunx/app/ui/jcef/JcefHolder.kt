@@ -145,6 +145,14 @@ object JcefHolder {
 
     /** 进程退出前释放（尽力而为；进程即将结束，失败无碍） */
     fun disposeQuietly() {
+        // macOS：CefApp.dispose() 在退出钩子里调用会卡住（AppKit 主线程约束），进程退不出去；
+        // 跳过强释放，直接清运行标记，残留 helper 由下次启动的 killStaleJcefHelpers 清理。
+        if (System.getProperty("os.name", "").lowercase().contains("mac")) {
+            Log.i(TAG, "macOS：跳过 CefApp.dispose（避免退出卡死）")
+            cefApp = null
+            runCatching { runningMarker().delete() }
+            return
+        }
         runCatching { cefApp?.dispose() }.onFailure {
             Log.w(TAG, "CefApp dispose failed: ${it.message}")
         }

@@ -62,6 +62,14 @@ object DesktopActions {
     fun revealFile(path: String): Boolean {
         val file = File(path)
         if (!file.exists()) return false
+        val os = System.getProperty("os.name", "").lowercase()
+        if (os.contains("mac")) {
+            // Finder 定位并选中文件
+            return runCatching {
+                ProcessBuilder("open", "-R", file.absolutePath).start()
+                true
+            }.getOrDefault(false)
+        }
         if (WindowsTitleBar.isWindows) {
             // 返回 HINSTANCE：> 32 表示成功（<= 32 是错误码），失败再退回命令行方式
             val ret = runCatching {
@@ -82,6 +90,13 @@ object DesktopActions {
     fun openDirectory(path: String): Boolean {
         val dir = File(path)
         if (!dir.isDirectory && !dir.mkdirs()) return false
+        val os = System.getProperty("os.name", "").lowercase()
+        if (os.contains("mac")) {
+            return runCatching {
+                ProcessBuilder("open", dir.absolutePath).start()
+                true
+            }.getOrDefault(false)
+        }
         return runCatching {
             ProcessBuilder("explorer.exe", dir.absolutePath).start()
             true
@@ -118,6 +133,29 @@ object DesktopActions {
      * 拿不到启动器 exe（开发运行 `gradle run`）时返回 false，由调用方提示手动重启。
      */
     fun restartApp(): Boolean {
+        val os = System.getProperty("os.name", "").lowercase()
+        if (os.contains("mac")) {
+            // macOS：先 sleep 2 秒等本进程退出释放数据库/缓存，再重新拉起。
+            // 有启动器（jpackage 打包）直接 exec 启动器；开发运行用当前 java + classpath 重起。
+            return runCatching {
+                val exe = launcherExe()
+                if (exe != null) {
+                    ProcessBuilder(
+                        "/bin/sh", "-c",
+                        "sleep 2; exec \"$0\" >/dev/null 2>&1 &", exe.absolutePath
+                    ).directory(exe.parentFile).start()
+                } else {
+                    val java = File(System.getProperty("java.home"), "bin/java").absolutePath
+                    val cp = System.getProperty("java.class.path") ?: return false
+                    ProcessBuilder(
+                        "/bin/sh", "-c",
+                        "sleep 2; exec \"$0\" -cp \"$1\" com.yunx.app.MainKt >/dev/null 2>&1 &",
+                        java, cp
+                    ).directory(File(System.getProperty("user.dir") ?: ".")).start()
+                }
+                true
+            }.getOrDefault(false)
+        }
         val exe = launcherExe() ?: return false
         return runCatching {
             // 用 cmd 延迟启动：本进程马上就会退出，必须等它把文件句柄都放掉。
@@ -140,6 +178,14 @@ object DesktopActions {
      * @return 是否成功发起
      */
     fun shutdownComputer(seconds: Int = 0): Boolean {
+        val os = System.getProperty("os.name", "").lowercase()
+        if (os.contains("mac")) {
+            // macOS 关机：System Events 走 Apple Events（首次会弹自动化授权）
+            return runCatching {
+                ProcessBuilder("osascript", "-e", "tell application \"System Events\" to shut down").start()
+                true
+            }.getOrDefault(false)
+        }
         if (!WindowsTitleBar.isWindows) return false
         return runCatching {
             ProcessBuilder("shutdown", "/s", "/t", seconds.coerceAtLeast(0).toString()).start()
@@ -178,18 +224,8 @@ object DesktopActions {
         val isMac = osName.contains("mac") || osName.contains("darwin")
 
         if (isMac) {
-            val dialog = FileDialog(null as Frame?, "选择文件夹", FileDialog.LOAD)
-            dialog.isMultipleMode = false
-            System.setProperty("apple.awt.fileDialogForDirectories", "true")
-            dialog.isVisible = true
-            val dir = dialog.directory
-            val file = dialog.file
-            dialog.dispose()
-            return when {
-                dir == null -> null
-                file == null -> dir
-                else -> File(dir, file).absolutePath
-            }
+            // 走 osascript 的原生 NSOpenPanel：AWT FileDialog 在 macOS 上会阻塞 EDT 却不出面板
+            return macOsascript("POSIX path of (choose folder with prompt \"选择文件夹\")")
         }
 
         if (WindowsTitleBar.isWindows) {
@@ -234,7 +270,7 @@ object DesktopActions {
         val osName = System.getProperty("os.name", "").lowercase()
         val isMac = osName.contains("mac") || osName.contains("darwin")
 
-        if (isMac) return awtPickFile("选择文件")
+        if (isMac) return macOsascript("POSIX path of (choose file with prompt \"选择文件\")")
 
         if (WindowsTitleBar.isWindows) {
             return when (val r = WindowsFilePicker.pickFile(
@@ -270,7 +306,13 @@ object DesktopActions {
         val osName = System.getProperty("os.name", "").lowercase()
         val isMac = osName.contains("mac") || osName.contains("darwin")
 
-        if (isMac) return awtSaveFile(defaultName, title)
+        if (isMac) {
+            val safeName = defaultName.replace("\\", "\\\\").replace("\"", "\\\"")
+            val safeTitle = title.replace("\\", "\\\\").replace("\"", "\\\"")
+            return macOsascript(
+                "POSIX path of (choose file name with prompt \"$safeTitle\" default name \"$safeName\")"
+            )
+        }
 
         if (WindowsTitleBar.isWindows) {
             return when (val r = WindowsFilePicker.saveFile(
@@ -284,6 +326,17 @@ object DesktopActions {
 
         return awtSaveFile(defaultName, title)
     }
+
+    /** AWT 旧式文件选择对话框（Windows COM 不可用 / 非 Windows 回退） */
+    /** macOS 原生文件面板（osascript）：用户取消时 osascript 非 0 退出，返回 null */
+    private fun macOsascript(script: String): String? = runCatching {
+        val p = ProcessBuilder("osascript", "-e", script)
+            .redirectErrorStream(true)
+            .start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        p.waitFor()
+        if (p.exitValue() == 0 && out.isNotEmpty()) out else null
+    }.getOrNull()
 
     /** AWT 旧式文件选择对话框（Windows COM 不可用 / 非 Windows 回退） */
     private fun awtPickFile(title: String): String? {

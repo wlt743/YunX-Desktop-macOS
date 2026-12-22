@@ -50,10 +50,10 @@ object FfplayManager {
 
     private const val TAG = "YunX-Ffplay"
 
-    private const val EXE_NAME = "ffplay.exe"
+    private val EXE_NAME: String get() = if (isWindows()) "ffplay.exe" else "ffplay"
 
     /** DASH 合轨用到的可执行文件（与 ffplay 同包，一起解出来） */
-    private const val FFMPEG_EXE = "ffmpeg.exe"
+    private val FFMPEG_EXE: String get() = if (isWindows()) "ffmpeg.exe" else "ffmpeg"
 
     /** ffplay 默认 UA 是 `Lavf/...`，很多平台的 CDN 会因此 403，缺省补一个 Chrome UA */
     private const val DEFAULT_UA =
@@ -136,6 +136,10 @@ object FfplayManager {
             add(File(it, "Programs/ffmpeg/bin"))
         }
         add(File("C:/ffmpeg/bin"))
+        if (isMac()) {
+            add(File("/usr/local/bin"))
+            add(File("/opt/homebrew/bin"))
+        }
     }
 
     @Volatile
@@ -152,13 +156,16 @@ object FfplayManager {
 
     fun isWindows(): Boolean = WindowsTitleBar.isWindows
 
+    private fun isMac(): Boolean =
+        System.getProperty("os.name", "").lowercase().contains("mac")
+
     /**
      * 定位可用的 ffplay（结果带缓存）。顺序：私有目录 → PATH → 常见安装目录。
      * 非 Windows 直接返回 null（ffplay 嵌入方案仅 Windows 生效）。
      */
     @Synchronized
     fun locate(forceRefresh: Boolean = false): File? {
-        if (!isWindows()) return null
+        if (!isWindows() && !isMac()) return null
         if (!forceRefresh && checked) return cached
         val found = detectExe(EXE_NAME, privateExe)
         cached = found
@@ -172,7 +179,7 @@ object FfplayManager {
      */
     @Synchronized
     fun locateFfmpeg(forceRefresh: Boolean = false): File? {
-        if (!isWindows()) return null
+        if (!isWindows() && !isMac()) return null
         if (!forceRefresh && checkedFfmpeg) return cachedFfmpeg
         val found = detectExe(FFMPEG_EXE, privateFfmpeg)
         cachedFfmpeg = found
@@ -233,7 +240,14 @@ object FfplayManager {
      * 依次尝试 [candidates]，全部失败返回最后一个错误；协程取消会原样抛出。
      */
     suspend fun download(onProgress: (Long, Long) -> Unit = { _, _ -> }): Result<File> {
-        if (!isWindows()) return Result.failure(IOException("仅支持 Windows"))
+        if (!isWindows()) {
+            return Result.failure(
+                IOException(
+                    if (isMac()) "macOS 请先安装 FFmpeg（brew install ffmpeg），应用会自动从 PATH 找到它"
+                    else "仅支持 Windows / macOS"
+                )
+            )
+        }
         return withContext(Dispatchers.IO) {
             // OkHttp 的 execute() 是阻塞的、不响应协程取消；用「看门狗」子协程在取消瞬间
             // 把所有在飞 Call 一并 cancel()，否则用户点「取消下载」会毫无反应。

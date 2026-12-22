@@ -21,6 +21,7 @@ object WindowsToastNotifier {
     private const val UPDATE_THROTTLE_MS = 1000L
 
     private val isWindows = System.getProperty("os.name").lowercase().contains("win")
+    private val isMac = System.getProperty("os.name").lowercase().contains("mac")
     /** 测试/无头环境可关闭通知交互（默认开启；不影响下载本身） */
     @Volatile
     var enabled: Boolean = true
@@ -87,6 +88,7 @@ object WindowsToastNotifier {
     @Synchronized
     fun sessionStart() {
         if (!enabled) return
+        if (isMac) return
         if (!isWindows) return
         if (proc?.isAlive == true) return
         if (!starting.compareAndSet(false, true)) return
@@ -127,6 +129,8 @@ object WindowsToastNotifier {
         if (!enabled) return
         lastDoneSum = doneSum
         lastTotalSum = totalSum
+        // macOS：没有原地刷新的进度通知，只在全部完成时发一条（见 sessionEnd）
+        if (isMac) return
         if (!isWindows || writer == null) return
         val now = System.currentTimeMillis()
         if (now - lastUpdateTs.get() < UPDATE_THROTTLE_MS) return
@@ -147,6 +151,12 @@ object WindowsToastNotifier {
     @Synchronized
     fun sessionEnd() {
         if (!enabled) return
+        if (isMac) {
+            val completed = lastTotalSum > 0 && lastDoneSum >= lastTotalSum
+            lastDoneSum = 0; lastTotalSum = 0
+            if (completed) notifyMac("云析 · 下载完成", "全部任务已下载完毕")
+            return
+        }
         if (!isWindows) return
         val completed = lastTotalSum > 0 && lastDoneSum >= lastTotalSum
         lastDoneSum = 0; lastTotalSum = 0
@@ -168,6 +178,17 @@ object WindowsToastNotifier {
         } catch (e: Exception) {
             Log.w(TAG, "toast write failed: ${e.message}")
         }
+    }
+
+    /** macOS 通知：走 osascript 的 display notification（系统通知中心） */
+    private fun notifyMac(title: String, message: String) {
+        runCatching {
+            val esc = { s: String -> s.replace("\\", "\\\\").replace("\"", "\\\"") }
+            ProcessBuilder(
+                "osascript", "-e",
+                "display notification \"${esc(message)}\" with title \"${esc(title)}\""
+            ).start()
+        }.onFailure { Log.w(TAG, "macOS 通知发送失败: ${it.message}") }
     }
 
     private fun closeQuietly() {

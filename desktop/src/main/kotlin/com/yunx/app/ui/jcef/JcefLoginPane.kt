@@ -85,10 +85,16 @@ fun JcefLoginPane(
     var detectedCookie by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var browserFailure by remember { mutableStateOf<String?>(null) }
+    // macOS：登录页走独立 Swift WKWebView（Safari / WebKit 内核）窗口，不用内嵌 JCEF
+    val isMacWeb = remember {
+        System.getProperty("os.name", "").lowercase().contains("mac")
+    }
 
     // 创建浏览器（Compose 桌面 UI 线程即 EDT，JCEF 要求在 EDT 上创建）
     val browserHolder = remember {
-        if (app == null) {
+        if (isMacWeb) {
+            null
+        } else if (app == null) {
             null
         } else {
             try {
@@ -104,6 +110,23 @@ fun JcefLoginPane(
                 Log.e(TAG, "create browser failed", t)
                 null
             }
+        }
+    }
+
+    // macOS：拉起 WKWebView 登录窗口，并消费它推送的 Cookie
+    val macLogin = remember {
+        if (isMacWeb) MacWebLogin(loginUrl, domains, "${platform}登录") else null
+    }
+    DisposableEffect(macLogin) {
+        runCatching { macLogin?.start() }
+        onDispose { runCatching { macLogin?.close() } }
+    }
+    LaunchedEffect(macLogin) {
+        val login = macLogin ?: return@LaunchedEffect
+        login.cookies.collect { cookie ->
+            val okRequired = requiredKeys.all { cookie.contains("$it=") }
+            val okAny = anyOfKeys.isEmpty() || anyOfKeys.any { cookie.contains("$it=") }
+            if (okRequired && okAny) detectedCookie = cookie
         }
     }
 
@@ -217,7 +240,11 @@ fun JcefLoginPane(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = browserFailure ?: "请在下方网页中登录，登录成功后自动检测",
+                        text = browserFailure ?: if (isMacWeb) {
+                            "请在登录窗口中登录，登录成功后自动检测"
+                        } else {
+                            "请在下方网页中登录，登录成功后自动检测"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -228,7 +255,30 @@ fun JcefLoginPane(
 
         // 内嵌浏览器区域
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (browserHolder != null) {
+            if (isMacWeb) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "登录窗口已打开（Safari / WebKit 内核）",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "请在弹出的登录窗口中完成登录，成功后这里会自动检测到登录态。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(onClick = { runCatching { macLogin?.start() } }) {
+                            Text("把登录窗口带到前台 / 重新打开")
+                        }
+                    }
+                }
+            } else if (browserHolder != null) {
                 SwingPanel(
                     factory = {
                         // 强制画布尺寸与容器同步：Compose 侧尺寸变化时（窗口缩放/页面切换动画）
@@ -280,6 +330,8 @@ fun JcefLoginPane(
         ) {
             AutoImportCookieButton(
                 platform = platform,
+                requiredKeys = requiredKeys,
+                anyOfKeys = anyOfKeys,
                 onImported = onSave,
                 onSaved = onSaved,
                 modifier = Modifier.weight(1f)
@@ -370,7 +422,9 @@ fun AutoImportCookieButton(
     platform: String,
     onImported: suspend (String) -> Boolean,
     onSaved: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    requiredKeys: List<String> = emptyList(),
+    anyOfKeys: List<String> = emptyList()
 ) {
     val scope = rememberCoroutineScope()
     var show by remember { mutableStateOf(false) }
@@ -386,13 +440,23 @@ fun AutoImportCookieButton(
                 val domains = BrowserCookieImporter.domainSuffixes(platform)
                 BrowserCookieImporter.discoverBrowsers().mapNotNull { browser ->
                     BrowserCookieImporter.importFrom(browser, domains)
+                }.filter { f ->
+                    val hasRequired = requiredKeys.isEmpty() || requiredKeys.all { f.cookie.contains("$it=") }
+                    val hasAny = anyOfKeys.isEmpty() || anyOfKeys.any { f.cookie.contains("$it=") }
+                    hasRequired && hasAny
                 }
             }
             results = found
             scanning = false
             if (found.isEmpty()) {
-                errorMsg = "未在本机浏览器中找到该平台的登录 Cookie。\n" +
-                    "提示：需先在浏览器中登录过对应网盘；Chrome/Edge 较新版本因安全限制可能无法读取，可尝试 Firefox 或 360 浏览器。"
+                val keys = requiredKeys + anyOfKeys
+                errorMsg = if (keys.isNotEmpty()) {
+                    "本机浏览器里有一些该平台的 Cookie，但没有登录态所需的键（${keys.joinToString(" / ")}）。\n" +
+                        "请先在对应浏览器里真正登录一次该网盘，再回来重试。"
+                } else {
+                    "未在本机浏览器中找到该平台的登录 Cookie。\n" +
+                        "提示：需先在浏览器中登录过对应网盘；Chrome/Edge 较新版本因安全限制可能无法读取，可尝试 Firefox 或 360 浏览器。"
+                }
             }
         }
     }
@@ -415,7 +479,14 @@ fun AutoImportCookieButton(
                             Spacer(modifier = Modifier.size(10.dp))
                             Text("正在扫描本机浏览器…")
                         }
-                    } else if (results.isNotEmpty()) {
+                    } else if (results.isNotEmpty() || errorMsg != null) {
+                        if (errorMsg != null) {
+                            Text(
+                                text = errorMsg ?: "",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                         results.forEach { found ->
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -442,6 +513,7 @@ fun AutoImportCookieButton(
                                                 scanning = true
                                                 val ok = onImported(found.cookie)
                                                 scanning = false
+                                                Log.i("YunX-Cookie", "导入 ${found.browserName}: count=${found.count} ok=$ok")
                                                 if (ok) {
                                                     show = false
                                                     SnackbarController.show("登录成功")
@@ -455,12 +527,6 @@ fun AutoImportCookieButton(
                                 }
                             }
                         }
-                    } else if (errorMsg != null) {
-                        Text(
-                            text = errorMsg ?: "",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             },
