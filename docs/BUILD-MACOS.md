@@ -2,7 +2,7 @@
 
 本仓库是 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)（Windows 桌面版）的
 **非官方 macOS 移植**，沿用上游 AGPL-3.0 协议。支持 **Intel（x86_64）** 与 **Apple Silicon（arm64）**。
-Intel 版在 macOS 15.8.3 / x86_64 上实测；arm64 版通过 GitHub Actions 的 `macos-15`（Apple Silicon）runner 构建。
+Intel 版在 macOS 15.8.3 / x86_64 上实测；arm64 版由 Intel 机器交叉组装（arm64 JDK + arm64 依赖 jar + `swiftc -target arm64-apple-macos11.0` 编译的 Swift helper + 交叉编译的 C launcher），并通过 `codesign --deep --sign -` 校验。`.github/workflows/macos-release.yml` 里的 `macos-15`（Apple Silicon）构建作为备选，GitHub arm64 runner 容量不足时会排队失败。
 
 ## 环境要求
 
