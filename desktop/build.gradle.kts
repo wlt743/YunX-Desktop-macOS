@@ -155,6 +155,7 @@ val compileMacTray by tasks.registering(Exec::class) {
     doFirst {
         macTrayOut.parentFile.mkdirs()
         swiftCache.mkdirs()
+        layout.buildDirectory.dir("tmp").get().asFile.mkdirs()
     }
     environment("TMPDIR", layout.buildDirectory.dir("tmp").get().asFile.absolutePath)
     commandLine(
@@ -174,6 +175,7 @@ val compileMacLogin by tasks.registering(Exec::class) {
     doFirst {
         macLoginOut.parentFile.mkdirs()
         swiftCache.mkdirs()
+        layout.buildDirectory.dir("tmp").get().asFile.mkdirs()
     }
     environment("TMPDIR", layout.buildDirectory.dir("tmp").get().asFile.absolutePath)
     commandLine(
